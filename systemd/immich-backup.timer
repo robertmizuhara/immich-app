@@ -1,0 +1,17 @@
+[Unit]
+Description=Run the Immich backup every night at 03:00
+Documentation=https://github.com/restic/restic
+Requires=immich-backup.service
+
+[Timer]
+# 03:00 local time. The RobBudget backup runs at midnight and the watchdog at
+# 00:30, so this is a different window.
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+# The backup is best effort: if the machine was asleep at 03:00, it runs when
+# it wakes up (Persistent=true).
+RandomizedDelaySec=15m
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,23 @@
+[Unit]
+Description=The socat listener for the Immich backup trigger
+Documentation=https://github.com/restic/restic
+# The trigger is fired by the PC: start_vault.bat runs "curl http://<tailscale-ip>:2285/"
+# The Immich stack runs on this machine; the PC's restic server is at 100.90.18.28:8000.
+# The listener binds to the tailscale IP so only the tailnet can reach it.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The backup-trigger.sh prints an HTTP 200 response and then starts the backup
+# container in the background (nohup). It exits immediately, so we use
+# Restart=always to keep the listener alive.
+ExecStart=/usr/bin/socat TCP-LISTEN:2285,bind=100.106.199.81,reuseaddr,fork \
+    EXEC:/home/robert/Documents/Projects/immich-app/backup-trigger.sh
+Restart=always
+RestartSec=5
+# The backup can take a while; the trigger just fires it and returns.
+TimeoutStartSec=30
+
+[Install]
+WantedBy=default.target

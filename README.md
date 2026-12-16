@@ -11,6 +11,7 @@ Automated backup solution for Immich using [restic](https://restic.net/) backup 
 - Docker and Docker Compose
 - A restic repository server (e.g., [rest-server](https://github.com/restic/rest-server))
 - Restic repository configured and accessible
+- `socat` (for the trigger listener)
 
 ## Quick Start
 
@@ -23,12 +24,22 @@ Automated backup solution for Immich using [restic](https://restic.net/) backup 
    - `UPLOAD_LOCATION` - Path to your Immich media storage
    - `DB_DATA_LOCATION` - Path to your PostgreSQL database
    - `RESTIC_*` - Your restic repository credentials and server details
-   - `BACKUP_INTERVAL_MINUTES` - How often to run backups (default: 15)
 
-3. Start the backup service:
+3. Install the systemd user units (the backup runs on the Linux machine,
+   triggered by the Windows PC and by a nightly timer):
    ```bash
-   docker compose up -d backup
+   mkdir -p ~/.config/systemd/user
+   cp systemd/immich-backup-trigger.service systemd/immich-backup.service systemd/immich-backup.timer ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now immich-backup-trigger.service immich-backup.timer
    ```
+
+4. The Windows PC triggers snapshots via `start_vault.bat`:
+   ```bat
+   curl http://<linux-tailscale-ip>:2285/
+   ```
+   This hits the socat listener (port 2285, bound to the tailscale IP),
+   which fires `docker compose run --rm backup`.
 
 ## Configuration
 
@@ -44,14 +55,20 @@ Automated backup solution for Immich using [restic](https://restic.net/) backup 
 | `RESTIC_USER` | Restic server username | - |
 | `RESTIC_PASSWORD` | Restic server password | - |
 | `RESTIC_REPO` | Restic repository URL | - |
-| `BACKUP_INTERVAL_MINUTES` | Minutes between backups | `15` |
 
-## Features
+## How it works
 
-- **Connectivity Check**: Pre-checks if restic server is reachable before attempting backup (fails fast in ~10 seconds vs 15-minute restic timeout)
-- **Timestamps**: Logs current sync time and next scheduled sync
-- **Idempotent Init**: Safely initializes repository (skips if already exists)
-- **Startup Delay**: 5-second delay before first backup attempt to allow services to initialize
+- **Nightly backup** (`immich-backup.timer`): every night at 03:00,
+  `Persistent=true` so a sleeping machine runs it on wake.
+- **Trigger from Windows PC** (`immich-backup-trigger.service`):
+  `start_vault.bat` runs `curl http://<tailscale-ip>:2285/`. The socat
+  listener on this machine receives it and fires the backup container.
+- **Mutual exclusion** (`flock`): the timer and the trigger share
+  `/tmp/immich-backup.lock`, so only one backup runs at a time
+  (restic would refuse the second with a lock error).
+- The backup goes to the restic repository `robert` on the Windows PC
+  (`D:\ResticVault\data\robert`), served by `restic/rest-server:latest`
+  with `--append-only --private-repos`.
 
 ## Troubleshooting
 
@@ -61,11 +78,19 @@ The restic server is unreachable. Check:
 - Network connectivity from the backup container
 - The restic server is running
 
-### Logs show "Server unreachable, skipping backup"
-The connectivity check failed. The backup will be retried on the next interval.
+### Trigger fails with "connection refused"
+- The socat listener is not running: `systemctl --user status immich-backup-trigger.service`
+- The tailscale IP in the service file (`bind=...`) does not match
+  `tailscale ip -4` on this machine.
+
+### socat not installed
+```bash
+sudo apt-get update && sudo apt-get install -y socat
+```
 
 ### First time setup
-Ensure your restic repository server is running and accessible before starting the backup container. You can test connectivity:
+Ensure your restic repository server is running and accessible before
+starting the backup container. You can test connectivity:
 ```bash
 curl http://your_restic_host:your_restic_port/
 ```

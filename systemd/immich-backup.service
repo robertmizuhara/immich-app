@@ -1,0 +1,21 @@
+[Unit]
+Description=The nightly Immich backup to the restic vault on the Windows PC
+Documentation=https://github.com/restic/restic
+# The backup goes to the restic repository 'robert' on the PC's rest-server.
+# It runs behind a flock so the trigger (immich-backup-trigger.service) and
+# the timer never run at the same time (restic would refuse the second one).
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/robert/Documents/Projects/immich-app
+# The flock prevents overlap with the trigger. The lock file is in /tmp so it
+# is cleaned on reboot. The timeout is 4 hours (longer than the backup).
+ExecStart=/usr/bin/flock -x -w 14400 /tmp/immich-backup.lock \
+    /usr/bin/docker compose run --rm backup
+# The backup container runs as root inside; the host user does not matter.
+User=robert
+Group=docker
+# The backup can take hours (58 GiB). 6 hours should be enough.
+TimeoutStartSec=6h
